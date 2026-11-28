@@ -2,6 +2,15 @@
 
 本文件是交付状态、版本变更和真机结果的唯一入口。操作规则见[工作流](workflow.md)，错误与待办见[工程问题](engineering-issues.md)。日期使用北京时间；实现、自动验证、真机验收分别记录。
 
+## 筛选热点优化与 IPA 交付 · 2026-11-28（已交付候选）
+
+- 用户本次明确授权优化后构建 IPA；继续 `performance/v3.7-low-power`，基线 `4b17764`，版本 3.7.0 / build 11，未新建分支。
+- Data Manager 先按类型/回收站过滤再生成标题，保留搜索、自然排序、定位回退、独立白板回收站及删除规则。首次实现 `95876e7`，随后按基准证据将日期格式化和搜索匹配分阶段处理，最终候选 `f2ea282`。
+- Linux Release 核心 **49/49**（修订前后均通过），新旧投影 180 组组合对照通过。最大 51,000 对象库：仅资料 **103.333→0.083 ms**，空回收站 **75.164→0.910 ms**，全库搜索 **164.175→167.447 ms**（无稳定收益）；三轮共 504 个计时样本见 `performance/object-rows-linux.json`。只计列表投影，不代表 UI 延迟/能耗。
+- 诊断候选 `95876e7` 的原生运行 [46110596838](https://github.com/slaythefishordie-droid/Stuido/actions/runs/46110596838) **88/88 通过、0 跳过**，包括回收站流程；因搜索修订已替代此候选，测试完成后主动取消剩余设备归档，没有交付该包。最终 `f2ea282` 运行 [46112518988](https://github.com/slaythefishordie-droid/Stuido/actions/runs/46112518988)，Release / package_ipa=true，**88/88 通过、0 跳过**，arm64 iPhoneOS 归档、扩展/权限、ZIP 结构校验与 IPA 上传全部通过。回收站历史失败根因尚未确认，不单凭测试通过宣布间歇性问题根因已消除。
+- [下载 IPA 压缩包](https://github.com/slaythefishordie-droid/Stuido/actions/runs/46112518988/artifacts/15251455441)：包含 IPA、SHA-256 和 package-report.json；GitHub artifact 到期北京时间 **2026-12-05 14:03**。实际包 9,575,354 字节，SHA-256 `b255cfb9c5422f84a7626f4bf3b82d5a5363ee98b59ee59673c1ff95a0db4eb9`。GitHub 连接器下载成功后已在本地再次验证 ZIP、IPA、三个 bundle 的版本/设备平台和 hash；最终测试及打包原始证据见 `verification/native-ipa-46112518988.json`。
+- 这是需 AltStore 重签的 ad-hoc IPA 候选，尚未执行真机安装、免费签名后的扩展共享、低电量能耗/触控/长时内存验收；未宣称稳定正式版。源码为 `f2ea282`，后续提交只补充文档/证据。旧附件命令行 Forbidden 不代表 GitHub 连接器下载不可用；完整旧失败快照未读取，不能倒推故障根因。
+
 ## 跨模块优化 · 2026-11-28（原生 86/87，UI 验收未完成）
 
 - 沿用 `performance/v3.7-low-power`，基线 `e685234`，业务候选 `84b6ed8`；不生成 IPA。按启动、数据库、统计/搜索、内存/资源、阅读、并发和闲置能耗复查，处理与保留依据见 PERFORMANCE_AUDIT.md 末尾。

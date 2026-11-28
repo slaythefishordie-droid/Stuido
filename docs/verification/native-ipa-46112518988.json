@@ -1,0 +1,95 @@
+{
+  "run_id": 46112518988,
+  "job_id": 140879003232,
+  "status": {
+    "packages": "success",
+    "core": "success",
+    "simulator": "success",
+    "archive": "success",
+    "ipa": "success",
+    "configuration": "Release",
+    "commit": "f2ea2823e6d91c1a362c51a8ae4d4dab7adfbe50",
+    "altstore_installation": "not_tested",
+    "physical_ipad_validation": "not_tested"
+  },
+  "summary": {
+    "devicesAndConfigurations": [
+      {
+        "device": {
+          "architecture": "x86_64",
+          "deviceId": "D2B2F30B-3072-4394-96B8-7DA9A0BE05C6",
+          "deviceName": "iPad (10th generation)",
+          "modelName": "iPad (10th generation)",
+          "osBuildNumber": "23C54",
+          "osVersion": "26.2",
+          "platform": "iOS Simulator"
+        },
+        "expectedFailures": 0,
+        "failedTests": 0,
+        "passedTests": 88,
+        "skippedTests": 0,
+        "testPlanConfiguration": {
+          "configurationId": "1",
+          "configurationName": "Test Scheme Action"
+        }
+      }
+    ],
+    "environmentDescription": "KnowledgeStudio · Built with macOS 15.7.9",
+    "expectedFailures": 0,
+    "failedTests": 0,
+    "finishTime": 1795845401.499,
+    "passedTests": 88,
+    "result": "Passed",
+    "skippedTests": 0,
+    "startTime": 1795844195.971,
+    "statistics": [],
+    "testFailures": [],
+    "title": "Test - KnowledgeStudio",
+    "topInsights": [
+      {
+        "category": "Longest Test Runs",
+        "impact": "65% of duration",
+        "text": "1 longest test run with outlier durations exceeding 13.38s (three standard deviations)"
+      }
+    ],
+    "totalTestCount": 88
+  },
+  "package": {
+    "commit": "f2ea2823e6d91c1a362c51a8ae4d4dab7adfbe50",
+    "build_type": "Release iphoneos arm64",
+    "device_compilation": "passed",
+    "package_structure": "verified",
+    "ipa_sha256": "b255cfb9c5422f84a7626f4bf3b82d5a5363ee98b59ee59673c1ff95a0db4eb9",
+    "signed": true,
+    "signing": "ad-hoc; user provisioning required",
+    "safari_extension_embedded": true,
+    "share_extension_embedded": true,
+    "background_audio_declared": true,
+    "app_icon_asset_compiled": true,
+    "files_document_types_verified": true,
+    "requested_app_group": "group.org.knowledge-studio.prototype",
+    "safari_recognition": "not_tested",
+    "app_group_sharing": "not_tested",
+    "requires_resigning": true,
+    "bundle_identifier": "org.knowledge-studio.prototype",
+    "version": "3.7.0",
+    "build": "11",
+    "minimum_os_version": "17.0",
+    "sdk": "iphoneos26.2",
+    "device_family": [
+      1,
+      2
+    ],
+    "altstore_installation": "not_tested",
+    "physical_ipad_validation": "not_tested",
+    "note": "Ad-hoc IPA for AltStore Classic re-signing; device extension and App Groups permissions require verification."
+  },
+  "artifact_id": 15251455441,
+  "artifact_expires_at": "2026-12-05T06:03:32Z",
+  "download_verified": {
+    "zip_integrity": true,
+    "ipa_integrity": true,
+    "bundle_versions_and_device_platforms": true,
+    "sha256_matches_ci": true
+  }
+}

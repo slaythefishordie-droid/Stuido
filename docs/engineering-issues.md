@@ -208,3 +208,10 @@ Release 运行 `45928043579` 通过核心阶段，但链接失败，xcresult 明
 `84b6ed8` 的 Release 运行 `46080900306`：编译/链接通过，87 项中 86 通过、1 失败、0 跳过；84 项核心/App 全通过，笔迹冲突/重开测试已通过，归档和 IPA 跳过。回收站 UI 本次在首次点击 `storage.actions.可移除资料` 后找不到“移入回收站”（StudyAcceptanceTests.swift:86，约 31 秒结束），不同于上次永久删除阶段超时。日志不足以区分菜单呈现、可访问性查询或刷新竞争；不据此认定为数据删除错误，也不调整超时掩盖。
 
 摘要和 failureText 已保存在 `verification/native-full-pass-46080900306.json`。完整 xcresult artifact `15237244814` 已由 CI 上传，但当前下载至 `productionresultssa7.blob.core.windows.net` 被 Forbidden 阻塞；未取得界面附件。后续需在可访问附件且具备 xcresulttool 的 macOS 环境检查失败快照，复现首次菜单和永久删除两处，再做针对性修复。保留 UI 断言，不把本轮标为完整验收通过。
+
+
+### 回收站复验与下载路径 · 2026-11-28
+
+诊断 `95876e7` 的运行 `46110596838` 与最终 `f2ea282` 的 `46112518988` 均原生 88/88 通过、0 跳过；回收站软删除、恢复、永久删除断言未移除/放宽，后者同时完成设备归档和 IPA。第一候选因搜索基准修订而在原生测试通过后主动取消剩余归档，取消不是完整 CI 成功。失败时新增的可访问性层级日志和截图保留用于复发定位；本次未复现旧 UI 失败，不能声称已经确认或修复其根因，真机仍需覆盖。
+
+当前环境 gh 直下 Actions artifact 仍 Forbidden；现有 GitHub 连接器 `download_workflow_artifact` 可返回文件引用，再以 download_file 读取小于 32 MiB 的附件。最终 IPA 压缩包与构建证据已通过此受支持路径下载并本地复核；无需重写网络/关闭 TLS。旧 86 MiB xcresult 未在本地读取，不据此报告旧截图内容。最终证据 `verification/native-ipa-46112518988.json`。
