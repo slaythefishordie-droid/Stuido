@@ -117,7 +117,34 @@ struct SourceReaderView: View {
 
 // Construct on a worker, then transfer exclusive use to the main actor. The
 // worker never reads or mutates the PDFDocument after returning this container.
-private struct OpenedPDF: @unchecked Sendable { let document: PDFKit.PDFDocument? }
+private struct OpenedPDF: @unchecked Sendable {
+    let document: PDFKit.PDFDocument?
+    let contents: [ReaderContentsEntry]
+    let destinations: [PDFDestination?]
+    init(url: URL) {
+        let document = PDFKit.PDFDocument(url: url)
+        self.document = document
+        var rows: [ReaderContentsEntry] = [], destinations: [PDFDestination?] = []
+        var pending: [(PDFOutline, Int)] = []
+        if let root = document?.outlineRoot { pending = [(root, -1)] }
+        var visited: Set<ObjectIdentifier> = []
+        while let (node, depth) = pending.popLast() {
+            guard visited.insert(ObjectIdentifier(node)).inserted else { continue }
+            if depth >= 0, let document {
+                let destination = node.destination ?? (node.action as? PDFActionGoTo)?.destination
+                let index = destination?.page.map { document.index(for: $0) }
+                let valid = index.map { $0 >= 0 && $0 < document.pageCount } == true
+                rows.append(ReaderContentsEntry(id: rows.count, title: node.label ?? "章节", depth: depth,
+                    detail: valid ? "第 \(index! + 1) 页" : "", isNavigable: valid))
+                destinations.append(valid ? destination : nil)
+            }
+            for index in (0..<node.numberOfChildren).reversed() {
+                if let child = node.child(at: index) { pending.append((child, depth + 1)) }
+            }
+        }
+        contents = rows; self.destinations = destinations
+    }
+}
 
 @MainActor
 final class PDFSession: ObservableObject {
@@ -127,6 +154,36 @@ final class PDFSession: ObservableObject {
     @Published var verifiedFingerprint: String?
     private var restored = false
     private let url: URL
+    @Published private(set) var currentPage = 1
+    @Published private(set) var pageCount = 0
+    @Published private(set) var contents: [ReaderContentsEntry] = []
+    @Published private(set) var canGoBack = false
+    private var contentsDestinations: [PDFDestination?] = []
+    private var jumpHistory: [PDFDestination] = []
+    func updatePageNumber() {
+        let page = pageNumber ?? 1
+        if currentPage != page { currentPage = page }
+    }
+    func jump(to page: Int) {
+        guard let document = view.document, page > 0, page <= document.pageCount,
+            let target = document.page(at: page - 1) else { return }
+        if let current = view.currentDestination { jumpHistory.append(current) }
+        if jumpHistory.count > 16 { jumpHistory.removeFirst() }
+        canGoBack = !jumpHistory.isEmpty
+        view.go(to: target); updatePageNumber()
+    }
+    func jumpToChapter(_ id: Int) {
+        guard contentsDestinations.indices.contains(id), let destination = contentsDestinations[id] else { return }
+        if let current = view.currentDestination { jumpHistory.append(current) }
+        if jumpHistory.count > 16 { jumpHistory.removeFirst() }
+        canGoBack = !jumpHistory.isEmpty
+        view.go(to: destination); updatePageNumber()
+    }
+    func goBack() {
+        guard let destination = jumpHistory.popLast() else { return }
+        view.go(to: destination); updatePageNumber()
+        canGoBack = !jumpHistory.isEmpty
+    }
     @Published private(set) var loading = true
     init(url: URL, location: ReadingLocator?) {
         self.url = url
@@ -140,11 +197,14 @@ final class PDFSession: ObservableObject {
         defer { loading = false; PerformanceTrace.signposter.endInterval("PDFOpen", trace) }
         let url = url
         let worker = Task.detached(priority: .userInitiated) {
-            autoreleasepool { OpenedPDF(document: PDFKit.PDFDocument(url: url)) }
+            autoreleasepool { OpenedPDF(url: url) }
         }
         let opened = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
         guard !Task.isCancelled else { return }
         view.document = opened.document
+        contents = opened.contents; contentsDestinations = opened.destinations
+        pageCount = opened.document?.pageCount ?? 0
+        updatePageNumber()
     }
     func disconnectPresentation() {
         // These closures capture SwiftUI presentation state, which can retain
@@ -259,6 +319,7 @@ final class PDFSession: ObservableObject {
 struct PDFStudyView: View {
     @Environment(StudioModel.self) private var model
     let source: LibrarySource
+    @State private var navigation = false
     @State private var regionMode = false
     @State private var recognizing = false
     @State private var selectionSaves = PendingSelectionSaves()
@@ -288,6 +349,10 @@ struct PDFStudyView: View {
             StudyReaderDock(selectionActive: selectionActive || regionMode) {
                 readerContent
             } tools: {
+                Button { navigation = true } label: {
+                    Label("\(session.currentPage)/\(session.pageCount)", systemImage: "list.bullet")
+                }.disabled(session.loading).accessibilityLabel("目录与页码跳转")
+                ReaderUndoMarkButton(sourceID: source.id)
                 PDFStudyDockControls(ink: session.ink, selection: $kind, enabled: session.verifiedFingerprint != nil,
                     regionMode: $regionMode, save: { color in
                         guard session.ink.tool == .select,
@@ -315,6 +380,11 @@ struct PDFStudyView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .PDFViewPageChanged, object: session.view)) { _ in
             session.ink.refreshUndo()
+            session.updatePageNumber()
+        }
+        .sheet(isPresented: $navigation) {
+            ReaderNavigationPanel(current: session.currentPage, total: session.pageCount, unit: "文件页序",
+                entries: session.contents, jump: session.jump, select: session.jumpToChapter)
         }
         .sheet(item: $selectedMark) { mark in
             NavigationStack {
@@ -376,6 +446,7 @@ struct PDFStudyView: View {
         if !session.anchorStatus.isEmpty {
             Text(session.anchorStatus)
         }
+        Button("返回跳转前", action: session.goBack).disabled(!session.canGoBack)
         Button("收藏当前位置") { capture(kind: kind, annotate: false) }
             .disabled(session.verifiedFingerprint == nil)
         Button("选文批注") { capture(kind: kind, annotate: true) }
@@ -808,6 +879,7 @@ struct LocalVideoStudyView: View {
 
     private var listeningTools: some View {
         VStack(alignment: .leading, spacing: 12) {
+            ReaderUndoMarkButton(sourceID: source.id)
             StudyHeading(title: "精听")
             HStack {
                 ForEach([-3, -1, 1, 3], id: \.self) { offset in
@@ -847,6 +919,67 @@ final class EPUBSession: NSObject, ObservableObject, EPUBNavigatorDelegate {
     ) {
         locationWarning = "部分书页资源无法读取，请检查原始书籍文件。原有标记仍保留。"
     }
+    @Published private(set) var contents: [ReaderContentsEntry] = []
+    @Published private(set) var currentPosition = 1
+    @Published private(set) var positionCount = 0
+    @Published private(set) var loadingNavigation = false
+    @Published private(set) var canGoBack = false
+    @Published private(set) var navigating = false
+    private var publication: Publication?
+    private var contentsLinks: [ReadiumShared.Link] = []
+    private var positions: [Locator] = []
+    private var jumpHistory: [Locator] = []
+
+    private func prepareContents(_ publication: Publication) {
+        var pending = (publication.tableOfContents.isEmpty ? publication.readingOrder : publication.tableOfContents)
+            .reversed().map { ($0, 0) }
+        var entries: [ReaderContentsEntry] = [], links: [ReadiumShared.Link] = []
+        while let (link, depth) = pending.popLast() {
+            entries.append(ReaderContentsEntry(id: links.count, title: link.title ?? "章节 \(links.count + 1)", depth: depth))
+            links.append(link)
+            pending.append(contentsOf: link.children.reversed().map { ($0, depth + 1) })
+        }
+        contentsLinks = links; contents = entries
+    }
+    func loadNavigation() async {
+        guard let publication, positions.isEmpty, !loadingNavigation else { return }
+        loadingNavigation = true
+        defer { loadingNavigation = false }
+        do {
+            let values = try await publication.positions().get()
+            try Task.checkCancellation()
+            positions = values; positionCount = values.count
+            currentPosition = navigator?.currentLocation?.locations.position ?? 1
+        } catch is CancellationError {} catch { locationWarning = "阅读位置未能读取，可通过目录跳转。" }
+    }
+    private func remember(_ locator: Locator?) {
+        if let locator { jumpHistory.append(locator) }
+        if jumpHistory.count > 16 { jumpHistory.removeFirst() }
+        canGoBack = !jumpHistory.isEmpty
+    }
+    func jump(to position: Int) async {
+        guard let navigator, !navigating, position > 0, position <= positions.count else { return }
+        navigating = true
+        defer { navigating = false }
+        let previous = navigator.currentLocation
+        if await navigator.go(to: positions[position - 1]) { remember(previous) }
+        else { locationWarning = "未能跳转到该阅读位置。" }
+    }
+    func jumpToChapter(_ id: Int) async {
+        guard let navigator, !navigating, contentsLinks.indices.contains(id) else { return }
+        navigating = true
+        defer { navigating = false }
+        let previous = navigator.currentLocation
+        if await navigator.go(to: contentsLinks[id]) { remember(previous) }
+        else { locationWarning = "未能打开该章节。" }
+    }
+    func goBack() async {
+        guard let navigator, !navigating, let previous = jumpHistory.last else { return }
+        navigating = true
+        defer { navigating = false }
+        if await navigator.go(to: previous) { jumpHistory.removeLast(); canGoBack = !jumpHistory.isEmpty }
+        else { locationWarning = "未能返回跳转前的位置。" }
+    }
     var savePosition: ((ReadingLocator) -> Void)?
     var saveSelection: ((ReadingLocator, String, CardKind) async -> Bool)?
     private var selectionSaves = PendingSelectionSaves()
@@ -865,6 +998,7 @@ final class EPUBSession: NSObject, ObservableObject, EPUBNavigatorDelegate {
         saveSelection = nil
     }
     func navigator(_ navigator: Navigator, locationDidChange locator: Locator) {
+        if let position = locator.locations.position, position != currentPosition { currentPosition = position }
         if let value = try? Self.readingLocator(locator) { savePosition?(value) }
     }
     /// The Settings slider stores whole percentages. Readium expects a scale factor.
@@ -960,6 +1094,8 @@ final class EPUBSession: NSObject, ObservableObject, EPUBNavigatorDelegate {
             }
             reader.delegate = self
             self.preferences = preferences
+            self.publication = publication
+            prepareContents(publication)
             navigator = reader
         } catch is CancellationError {
             return
@@ -1023,6 +1159,7 @@ struct EPUBStudyView: View {
     @AppStorage("readerColumnMode") private var columnMode = "legacy"
     @AppStorage("readerMargins") private var margins = 1.0
     @AppStorage("readerParagraphSpacing") private var paragraphSpacing = 0.65
+    @State private var navigation = false
     @State private var settings = false
     @State private var selectedMark: LibraryMark?
     @AppStorage("readerFont") private var font = "serif"
@@ -1033,6 +1170,10 @@ struct EPUBStudyView: View {
             StudyReaderDock(selectionActive: session.selectionActive) {
                 epubContent
             } tools: {
+                Button { navigation = true } label: {
+                    Image(systemName: "list.bullet").frame(width: 44, height: 44)
+                }.disabled(session.navigator == nil || session.navigating).accessibilityLabel("目录与阅读位置跳转")
+                ReaderUndoMarkButton(sourceID: source.id)
                 StudyMarkColors(selection: $kind, onPick: { session.captureSelection?($0) })
                     .disabled(session.navigator == nil)
                 Button {
@@ -1057,6 +1198,13 @@ struct EPUBStudyView: View {
             await session.open(url: url, location: location, preferences: readerPreferences)
             applyPreferences()
         }
+        .sheet(isPresented: $navigation) {
+            ReaderNavigationPanel(current: session.currentPosition, total: session.positionCount, unit: "阅读位置",
+                entries: session.contents, loading: session.loadingNavigation, warning: session.locationWarning,
+                jump: { page in Task { await session.jump(to: page) } },
+                select: { id in Task { await session.jumpToChapter(id) } })
+                .task { await session.loadNavigation() }
+        }
         .onChange(of: font) { _, _ in applyPreferences() }
         .sheet(item: $selectedMark) { mark in
             NavigationStack {
@@ -1073,6 +1221,8 @@ struct EPUBStudyView: View {
             NavigationStack {
                 Form {
                     if let warning = session.locationWarning { Text(warning).font(.caption) }
+                    Button("返回跳转前") { Task { await session.goBack() } }
+                        .disabled(!session.canGoBack || session.navigating)
                     Button("收藏当前阅读位置") { saveReadingMark() }
                         .disabled(session.navigator == nil)
                     Picker("字体", selection: $font) {

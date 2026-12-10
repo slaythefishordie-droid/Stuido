@@ -449,6 +449,7 @@ struct InboxView: View {
     @State private var search = ""
     @State private var archived = false
     @State private var undoMark: UUID?
+    @State private var restoringMark = false
     @State private var editMode: EditMode = .inactive
     @State private var selected: Set<UUID> = []
     private struct DraftRoute: Hashable { let markID: UUID }
@@ -460,11 +461,11 @@ struct InboxView: View {
     }
     private var groups: [SourceGroup] {
         let sources = Dictionary(uniqueKeysWithValues: model.sources.map { ($0.id, $0) })
-        let marks = model.marks.filter { mark in
-            guard mark.deletedAt == nil, mark.organization == (archived ? .archived : .inbox) else { return false }
+        let marks = model.markIndex.inboxMarks(archived: archived).filter { mark in
+            guard !search.isEmpty else { return true }
             let content = mark.excerpt + mark.note + (sources[mark.sourceID]?.title ?? "")
             return search.isEmpty || content.localizedCaseInsensitiveContains(search)
-        }.sorted { $0.createdAt > $1.createdAt }
+        }
         return Dictionary(grouping: marks, by: \.sourceID).map { id, marks in
             SourceGroup(id: id, source: sources[id], marks: marks)
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -487,23 +488,20 @@ struct InboxView: View {
                 HStack {
                     Label("卡片已保存，摘录已归档", systemImage: "checkmark.circle")
                     Spacer()
-                    Button("撤销归档") {
-                        model.change { state in
-                            if let index = state.marks.firstIndex(where: { $0.id == undoMark && $0.deletedAt == nil }) {
-                                state.marks[index].organization = .inbox
-                            }
+                    Button(restoringMark ? "正在撤回…" : "撤销归档") {
+                        guard !restoringMark else { return }
+                        restoringMark = true
+                        Task {
+                            if await model.restoreInboxMark(undoMark) { self.undoMark = nil }
+                            restoringMark = false
                         }
-                        if model.message == nil { self.undoMark = nil }
-                    }
+                    }.disabled(restoringMark)
+
                 }.padding().background(StudyTheme.leaf)
-            }
-        }.task(id: undoMark) {
-            if undoMark != nil {
-                do { try await Task.sleep(for: .seconds(12)) } catch { return }
-                undoMark = nil
             }
         }
     }
+
     private var inboxList: some View {
         let groups = groups
         return ScrollView {

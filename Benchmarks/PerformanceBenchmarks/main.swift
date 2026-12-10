@@ -43,6 +43,11 @@ func measure(_ operation: () throws -> Int) rethrows -> [String: Any] {
         "checksum": checksum]
 }
 
+if CommandLine.arguments.contains("--reader-operations") {
+    try readerOperationsBenchmark()
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--object-rows") {
     try objectRowsBenchmark()
     exit(0)

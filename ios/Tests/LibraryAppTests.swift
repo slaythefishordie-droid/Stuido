@@ -247,6 +247,13 @@ final class LibraryAppTests: XCTestCase {
         XCTAssertNotEqual(spaced.font, first.font)
         XCTAssertTrue(spaced.font.contains("PingFang"))
         XCTAssertTrue(first.font.contains("Songti"))
+        await session.loadNavigation()
+        XCTAssertGreaterThan(session.positionCount, 0)
+        XCTAssertFalse(session.contents.isEmpty)
+        await session.jump(to: session.positionCount)
+        XCTAssertTrue(session.canGoBack)
+        await session.goBack()
+        XCTAssertFalse(session.canGoBack)
 
         let location = try XCTUnwrap(try session.location(selection: false)?.0)
         XCTAssertEqual(location.href, "chapter.xhtml")

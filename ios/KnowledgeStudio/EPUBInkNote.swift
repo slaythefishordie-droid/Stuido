@@ -6,6 +6,7 @@ import SwiftUI
 struct EPUBInkNote: View {
     @Environment(StudioModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var history = EPUBInkHistory()
     @State private var drawing = PKDrawing()
     @State private var erasing = false
     @State private var finger = false
@@ -22,10 +23,14 @@ struct EPUBInkNote: View {
                         Text("笔迹无法读取，原记录保留。").foregroundStyle(.secondary)
                     } else {
                         EPUBPencilCanvas(drawing: $drawing, color: mark.highlightKind.highlightColor,
-                            erasing: erasing, finger: finger)
+                            erasing: erasing, finger: finger, history: history)
                             .aspectRatio(600.0 / 340.0, contentMode: .fit)
                             .border(StudyTheme.rule)
                             .accessibilityLabel("页边手写区")
+                        HStack {
+                            Button("撤回笔迹", systemImage: "arrow.uturn.backward", action: history.undo).disabled(!history.canUndo)
+                            Button("重做笔迹", systemImage: "arrow.uturn.forward", action: history.redo).disabled(!history.canRedo)
+                        }
                         Toggle("笔迹橡皮", isOn: $erasing).toggleStyle(.button)
                         Toggle("允许手指书写", isOn: $finger)
                     }
@@ -56,17 +61,29 @@ struct EPUBInkNote: View {
     }
 }
 
+@MainActor
+private final class EPUBInkHistory: ObservableObject {
+    weak var canvas: PKCanvasView?
+    @Published var canUndo = false
+    @Published var canRedo = false
+    func refresh() { canUndo = canvas?.undoManager?.canUndo == true; canRedo = canvas?.undoManager?.canRedo == true }
+    func undo() { canvas?.undoManager?.undo(); refresh() }
+    func redo() { canvas?.undoManager?.redo(); refresh() }
+}
+
 private struct EPUBPencilCanvas: UIViewRepresentable {
     @Binding var drawing: PKDrawing
     let color: UIColor
     let erasing: Bool
     let finger: Bool
+    let history: EPUBInkHistory
 
-    func makeCoordinator() -> Coordinator { Coordinator(value: $drawing) }
+    func makeCoordinator() -> Coordinator { Coordinator(value: $drawing, history: history) }
 
     func makeUIView(context: Context) -> InkView {
         let view = InkView()
         view.canvas.delegate = context.coordinator
+        history.canvas = view.canvas
         return view
     }
 
@@ -82,7 +99,8 @@ private struct EPUBPencilCanvas: UIViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, PKCanvasViewDelegate {
         var value: Binding<PKDrawing>
-        init(value: Binding<PKDrawing>) { self.value = value }
+        let history: EPUBInkHistory
+        init(value: Binding<PKDrawing>, history: EPUBInkHistory) { self.value = value; self.history = history }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard let view = canvasView.superview as? InkView, !view.loading, view.factor > 0 else { return }
@@ -91,6 +109,7 @@ private struct EPUBPencilCanvas: UIViewRepresentable {
             view.canonical = drawing
             view.loaded = drawing
             value.wrappedValue = drawing
+            Task { @MainActor [weak history] in history?.refresh() }
         }
     }
 

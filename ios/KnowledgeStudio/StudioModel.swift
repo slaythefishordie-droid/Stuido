@@ -6,14 +6,17 @@ import Observation
 @MainActor
 @Observable
 final class StudioModel {
-    private(set) var state = LibraryState()
-    private(set) var sources: [LibrarySource] = []
-    private(set) var marks: [LibraryMark] = []
-    private(set) var cards: [LibraryCard] = []
-    private(set) var projects: [LibraryProject] = []
-    private(set) var relations: [LibraryRelation] = []
-    private(set) var pending: [PendingImport] = []
-    private(set) var reviewRecords: [LibraryReviewRecord] = []
+    // Equality and index preparation happen off actor. Explicit observation
+    // avoids Swift's generated Equatable setters comparing those arrays again.
+    @ObservationIgnored private var published = LibraryState()
+    var state: LibraryState { access(keyPath: \.state); return published }
+    var sources: [LibrarySource] { access(keyPath: \.sources); return published.sources }
+    var marks: [LibraryMark] { access(keyPath: \.marks); return published.marks }
+    var cards: [LibraryCard] { access(keyPath: \.cards); return published.cards }
+    var projects: [LibraryProject] { access(keyPath: \.projects); return published.projects }
+    var relations: [LibraryRelation] { access(keyPath: \.relations); return published.relations }
+    var pending: [PendingImport] { access(keyPath: \.pending); return published.pending }
+    var reviewRecords: [LibraryReviewRecord] { access(keyPath: \.reviewRecords); return published.reviewRecords }
     private(set) var markIndex = LibraryMarkIndex([])
     var message: String?
     var sharedWarning: String?
@@ -21,6 +24,7 @@ final class StudioModel {
     private(set) var importStatus: String?
     private(set) var importCanCancel = false
     private(set) var sharedDocuments: [SharedDocumentInbox.Entry] = []
+    @ObservationIgnored private var importGeneration = UUID()
     @ObservationIgnored private var importTask: Task<LibrarySource, Error>?
     @ObservationIgnored private var changingManagedData = false
     @ObservationIgnored private var revision = 0
@@ -84,18 +88,28 @@ final class StudioModel {
     }
 
     private func publish(_ snapshot: LibraryState) {
-        guard snapshot != state else { return }
+        publish(LibraryPublication(snapshot, previous: state))
+    }
+
+    private func publish(_ prepared: LibraryPublication) {
+        guard prepared.changed else { return }
+        let trace = PerformanceTrace.signposter.beginInterval("LibraryPublish", id: PerformanceTrace.signposter.makeSignpostID())
+        defer { PerformanceTrace.signposter.endInterval("LibraryPublish", trace) }
         revision += 1
-        state = snapshot
-        // Separate dependencies: a reading-position change must not invalidate a
-        // card-only screen or rebuild the reader's mark index.
-        if sources != snapshot.sources { sources = snapshot.sources }
-        if marks != snapshot.marks { marks = snapshot.marks; markIndex = LibraryMarkIndex(snapshot.marks) }
-        if cards != snapshot.cards { cards = snapshot.cards }
-        if projects != snapshot.projects { projects = snapshot.projects }
-        if relations != snapshot.relations { relations = snapshot.relations }
-        if pending != snapshot.pending { pending = snapshot.pending }
-        if reviewRecords != snapshot.reviewRecords { reviewRecords = snapshot.reviewRecords }
+        let snapshot = prepared.state
+        withMutation(keyPath: \.state) {
+            if prepared.sources { withMutation(keyPath: \.sources) { published.sources = snapshot.sources } }
+            if prepared.marks {
+                withMutation(keyPath: \.marks) { published.marks = snapshot.marks }
+                markIndex = prepared.markIndex!
+            }
+            if prepared.cards { withMutation(keyPath: \.cards) { published.cards = snapshot.cards } }
+            if prepared.projects { withMutation(keyPath: \.projects) { published.projects = snapshot.projects } }
+            if prepared.relations { withMutation(keyPath: \.relations) { published.relations = snapshot.relations } }
+            if prepared.pending { withMutation(keyPath: \.pending) { published.pending = snapshot.pending } }
+            if prepared.reviews { withMutation(keyPath: \.reviewRecords) { published.reviewRecords = snapshot.reviewRecords } }
+            published = snapshot
+        }
     }
 
     func commit(_ action: (inout LibraryState) throws -> Void) throws {
@@ -124,8 +138,12 @@ final class StudioModel {
         let background = LibrarySaveAssertion()
         defer { background.end() }
         let before = revision
+        let previous = state
         let committed = try await Task.detached(priority: .userInitiated) {
-            try repository.updateAndRead(action)
+            let snapshot = try repository.updateAndRead(action)
+            let trace = PerformanceTrace.signposter.beginInterval("LibraryPrepare", id: PerformanceTrace.signposter.makeSignpostID())
+            defer { PerformanceTrace.signposter.endInterval("LibraryPrepare", trace) }
+            return LibraryPublication(snapshot, previous: previous)
         }.value
         if revision == before { publish(committed); return }
         try await reloadAsync(repository)
@@ -134,9 +152,23 @@ final class StudioModel {
     private func reloadAsync(_ repository: LibraryRepository) async throws {
         while true {
             let observed = revision
-            let latest = try await Task.detached { try repository.read() }.value
+            let previous = state
+            let latest = try await Task.detached {
+                LibraryPublication(try repository.read(), previous: previous)
+            }.value
             if revision == observed { publish(latest); return }
         }
+    }
+
+    func restoreInboxMark(_ id: UUID) async -> Bool {
+        do {
+            try await commitAsync { state in
+                guard let index = state.marks.firstIndex(where: { $0.id == id && $0.deletedAt == nil && $0.organization == .archived })
+                else { throw LibraryError.invalid("该摘录的状态已改变，无法撤销归档。") }
+                state.marks[index].organization = .inbox
+            }
+            return true
+        } catch { message = error.localizedDescription; return false }
     }
 
     func saveCard(_ card: LibraryCard, projects: Set<UUID>? = nil) {
@@ -255,6 +287,21 @@ final class StudioModel {
         try await saveReaderMark(mark, updatePosition: true)
     }
 
+    private var readerUndo: [LibraryMark] = []
+    private(set) var undoingReaderMark = false
+    func canUndoReaderMark(sourceID: UUID) -> Bool {
+        !undoingReaderMark && readerUndo.contains { $0.sourceID == sourceID }
+    }
+    func undoReaderMark(sourceID: UUID) async {
+        guard !undoingReaderMark, let mark = readerUndo.last(where: { $0.sourceID == sourceID }) else { return }
+        undoingReaderMark = true
+        defer { undoingReaderMark = false }
+        do {
+            try await commitAsync { try $0.undoReaderMark(mark) }
+            readerUndo.removeAll { $0.id == mark.id }
+        } catch { message = error.localizedDescription }
+    }
+
     func saveReaderMark(_ mark: LibraryMark, updatePosition: Bool) async throws {
         message = nil
         try await commitAsync { state in
@@ -266,6 +313,8 @@ final class StudioModel {
                 state.sources[index].lastReadAt = mark.createdAt
             }
         }
+        readerUndo.append(mark)
+        if readerUndo.count > 16 { readerUndo.removeFirst(readerUndo.count - 16) }
     }
 
     func savePDFInk(sourceID: UUID, fingerprint: String, page: Int, drawing: Data?, expected: Data?) async throws {
@@ -406,6 +455,8 @@ final class StudioModel {
             return false
         }
         isImporting = true
+        let generation = UUID()
+        importGeneration = generation
         importStatus = "正在接收「\(url.lastPathComponent)」"
         message = nil
         importCanCancel = true
@@ -415,8 +466,15 @@ final class StudioModel {
         do {
             guard repository != nil else { throw LibraryError.invalid("知识库不可用") }
             let root = self.root
-            let copy = Task.detached(priority: .userInitiated) {
-                try Self.prepareAsset(url: url, root: root)
+            let copy = Task.detached(priority: .utility) { [weak self] in
+                let trace = PerformanceTrace.signposter.beginInterval("AssetPrepare", id: PerformanceTrace.signposter.makeSignpostID())
+                defer { PerformanceTrace.signposter.endInterval("AssetPrepare", trace) }
+                return try Self.prepareAsset(url: url, root: root) { [weak self] status in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.importGeneration == generation, self.isImporting, self.importCanCancel else { return }
+                        self.importStatus = status
+                    }
+                }
             }
             importTask = copy
             let imported = try await withTaskCancellationHandler {
@@ -477,7 +535,7 @@ final class StudioModel {
     }
 
     /// Copy and hash in bounded chunks off the UI actor, then publish an immutable asset.
-    nonisolated private static func prepareAsset(url: URL, root: URL) throws -> LibrarySource {
+    nonisolated private static func prepareAsset(url: URL, root: URL, progress: @Sendable (String) -> Void) throws -> LibrarySource {
         try Task.checkCancellation()
         let ext = url.pathExtension.lowercased()
         guard SharedDocumentInbox.extensions.contains(ext) else {
@@ -495,10 +553,17 @@ final class StudioModel {
             try? output.close()
         }
         var digest = SHA256()
+        var bytes: Int64 = 0
+        var checkpoint = ContinuousClock.now
         while let chunk = try input.read(upToCount: 1_048_576), !chunk.isEmpty {
             try Task.checkCancellation()
             try output.write(contentsOf: chunk)
             digest.update(data: chunk)
+            bytes += Int64(chunk.count)
+            if checkpoint.duration(to: .now) >= .milliseconds(500) {
+                checkpoint = .now
+                progress("正在复制资料 · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))")
+            }
         }
         try output.close()
         try Task.checkCancellation()
@@ -506,6 +571,7 @@ final class StudioModel {
         let destination = root.appendingPathComponent("assets/\(hash).\(ext)")
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        progress("正在校验资料完整性…")
         if FileManager.default.fileExists(atPath: destination.path) {
             guard try Self.hash(destination) == hash else { throw LibraryError.invalid("现有资料摘要不符，拒绝覆盖") }
         } else {

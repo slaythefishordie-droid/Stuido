@@ -63,7 +63,8 @@ struct StudyReaderDock<Content: View, Tools: View>: View {
                     }.buttonStyle(.plain).accessibilityLabel("返回资料")
                 }
                 Spacer(minLength: 0)
-                toolShelf
+                ScrollView(.horizontal) { toolShelf }
+                    .scrollIndicators(.hidden).frame(height: 44)
                 Spacer(minLength: 0)
                 if exit != nil { Color.clear.frame(width: 44, height: 1).accessibilityHidden(true) }
             }.background(alignment: .bottom) { Rectangle().fill(StudyTheme.rule.opacity(0.5)).frame(height: 1) }

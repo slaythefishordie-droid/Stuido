@@ -2,6 +2,7 @@ import Foundation
 import KnowledgeCore
 import Observation
 import UIKit
+import PDFKit
 import XCTest
 @testable import KnowledgeStudio
 
@@ -14,6 +15,63 @@ private final class ObservationCount: @unchecked Sendable {
 
 @MainActor
 final class PerformanceAppTests: XCTestCase {
+    func testReaderUndoAndAsyncInboxRestoreSurviveReopen() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = StudioModel(root: root)
+        let source = LibrarySource(kind: .pdf, title: "Book")
+        try model.commit { $0.sources.append(source) }
+        try await model.saveMarkAsync(source: source, locator: ReadingLocator(kind: "pdf", page: 2), excerpt: "Undo me")
+        XCTAssertTrue(model.canUndoReaderMark(sourceID: source.id))
+        await model.undoReaderMark(sourceID: source.id)
+        XCTAssertFalse(model.canUndoReaderMark(sourceID: source.id))
+        XCTAssertNotNil(model.marks[0].deletedAt)
+        var mark = LibraryMark(sourceID: source.id, locator: ReadingLocator(kind: "pdf", page: 1), excerpt: "Inbox")
+        mark.organization = .archived
+        try model.commit { $0.marks.append(mark) }
+        let restored = await model.restoreInboxMark(mark.id)
+        XCTAssertTrue(restored)
+        let reopened = try LibraryRepository(url: root.appendingPathComponent("library.sqlite")).read()
+        XCTAssertEqual(reopened.marks.last?.organization, .inbox)
+        XCTAssertNotNil(reopened.marks.first?.deletedAt)
+    }
+
+    func testPDFContentsPageJumpAndReturn() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pdf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 400, height: 600)).pdfData { context in
+            for _ in 0..<3 { context.beginPage() }
+        }
+        let document = try XCTUnwrap(PDFDocument(data: data))
+        let outline = PDFOutline(), chapter = PDFOutline()
+        chapter.label = "Chapter Three"
+        chapter.destination = PDFDestination(page: try XCTUnwrap(document.page(at: 2)), at: .zero)
+        outline.insertChild(chapter, at: 0); document.outlineRoot = outline
+        XCTAssertTrue(document.write(to: url))
+        let session = PDFSession(url: url, location: nil)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first { $0.isKeyWindow }
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        controller.view = session.view
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        await session.open()
+        session.view.layoutIfNeeded()
+        session.jump(to: 1)
+        XCTAssertEqual(session.pageCount, 3)
+        XCTAssertEqual(session.contents.first?.title, "Chapter Three")
+        session.jumpToChapter(0)
+        XCTAssertEqual(session.pageNumber, 3)
+        XCTAssertTrue(session.canGoBack)
+        session.goBack()
+        XCTAssertEqual(session.pageNumber, 1)
+        session.jump(to: 0)
+        session.jump(to: 4)
+        XCTAssertEqual(session.pageNumber, 1)
+    }
+
     func testSelectionSaveGateAllowsNewSelectionAndRetry() {
         var gate = PendingSelectionSaves()
         let first = ReadingLocator(kind: "pdf", page: 1)
