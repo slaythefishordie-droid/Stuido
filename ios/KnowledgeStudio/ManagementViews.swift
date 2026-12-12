@@ -448,27 +448,6 @@ struct LibraryView: View {
             }
         }
     }
-    @ViewBuilder private var importFeedback: some View {
-        if model.isImporting {
-            HStack {
-                ProgressView()
-                Text(model.importStatus ?? "正在导入资料…")
-                if model.importCanCancel { Button("取消导入") { model.cancelImport() } }
-            }.font(.caption)
-        } else if let status = model.importStatus {
-            Text(status).font(.caption).foregroundStyle(.secondary)
-        }
-        if !model.sharedDocuments.isEmpty {
-            DisclosureGroup("来自分享菜单 · \(model.sharedDocuments.count)") {
-                ForEach(model.sharedDocuments) { entry in
-                    Button(entry.filename, systemImage: "square.and.arrow.down") {
-                        Task { await model.acceptSharedDocument(entry) }
-                    }.disabled(model.isImporting)
-                }
-            }
-        }
-    }
-
     @ViewBuilder private func sourceList(includeProjects: Bool) -> some View {
         if coverLayout {
             ScrollView {
@@ -478,7 +457,7 @@ struct LibraryView: View {
                     }
                     StudyHeading(title: "资料")
                     collectionPicker
-                    importFeedback
+                    LibraryImportFeedback()
                     emptySources
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 13)], spacing: 17) {
                         ForEach(sources) { source in
@@ -496,7 +475,7 @@ struct LibraryView: View {
                 if includeProjects { projectTree(wide: false) }
                 Section("资料") {
                     collectionPicker
-                    importFeedback
+                    LibraryImportFeedback()
                     emptySources
                     ForEach(sources) { source in
                         if selecting {
@@ -1176,4 +1155,30 @@ private actor StorageSizeWorker {
     func measure(_ snapshot: LibraryState) -> [String: Int64] {
         (try? cache.measure(snapshot)) ?? [:]
     }
+}
+
+
+private struct LibraryImportFeedback: View {
+    @Environment(StudioModel.self) private var model
+    var body: some View {
+        if model.isImporting {
+            HStack {
+                ProgressView()
+                Text(model.importStatus ?? "正在导入资料…")
+                if model.importCanCancel { Button("取消导入") { model.cancelImport() } }
+            }.font(.caption)
+        } else if let status = model.importStatus {
+            Text(status).font(.caption).foregroundStyle(.secondary)
+        }
+        if !model.sharedDocuments.isEmpty {
+            DisclosureGroup("来自分享菜单 · \(model.sharedDocuments.count)") {
+                ForEach(model.sharedDocuments) { entry in
+                    Button(entry.filename, systemImage: "square.and.arrow.down") {
+                        Task { await model.acceptSharedDocument(entry) }
+                    }.disabled(model.isImporting)
+                }
+            }
+        }
+    }
+
 }

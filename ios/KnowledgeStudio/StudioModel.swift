@@ -299,7 +299,14 @@ final class StudioModel {
         do {
             try await commitAsync { try $0.undoReaderMark(mark) }
             readerUndo.removeAll { $0.id == mark.id }
-        } catch { message = error.localizedDescription }
+        } catch {
+            // A stale entry must not permanently block older undoable marks.
+            // Leave transient write failures on the stack for retry.
+            if !marks.contains(mark) || cards.contains(where: { $0.markIDs.contains(mark.id) }) {
+                readerUndo.removeAll { $0.id == mark.id }
+            }
+            message = error.localizedDescription
+        }
     }
 
     func saveReaderMark(_ mark: LibraryMark, updatePosition: Bool) async throws {

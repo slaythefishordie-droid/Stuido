@@ -164,19 +164,27 @@ final class PDFSession: ObservableObject {
         let page = pageNumber ?? 1
         if currentPage != page { currentPage = page }
     }
+    private func rememberBeforeJump() {
+        // An explicit jump takes precedence over late fingerprint verification.
+        restored = true
+        if let current = view.currentDestination {
+            jumpHistory.append(current)
+        } else if let page = view.currentPage {
+            let box = page.bounds(for: .cropBox)
+            jumpHistory.append(PDFDestination(page: page, at: CGPoint(x: box.minX, y: box.maxY)))
+        }
+        if jumpHistory.count > 16 { jumpHistory.removeFirst() }
+        canGoBack = !jumpHistory.isEmpty
+    }
     func jump(to page: Int) {
         guard let document = view.document, page > 0, page <= document.pageCount,
             let target = document.page(at: page - 1) else { return }
-        if let current = view.currentDestination { jumpHistory.append(current) }
-        if jumpHistory.count > 16 { jumpHistory.removeFirst() }
-        canGoBack = !jumpHistory.isEmpty
+        rememberBeforeJump()
         view.go(to: target); updatePageNumber()
     }
     func jumpToChapter(_ id: Int) {
         guard contentsDestinations.indices.contains(id), let destination = contentsDestinations[id] else { return }
-        if let current = view.currentDestination { jumpHistory.append(current) }
-        if jumpHistory.count > 16 { jumpHistory.removeFirst() }
-        canGoBack = !jumpHistory.isEmpty
+        rememberBeforeJump()
         view.go(to: destination); updatePageNumber()
     }
     func goBack() {
@@ -930,9 +938,8 @@ final class EPUBSession: NSObject, ObservableObject, EPUBNavigatorDelegate {
     private var positions: [Locator] = []
     private var jumpHistory: [Locator] = []
 
-    private func prepareContents(_ publication: Publication) {
-        var pending = (publication.tableOfContents.isEmpty ? publication.readingOrder : publication.tableOfContents)
-            .reversed().map { ($0, 0) }
+    private func prepareContents(_ linksInBook: [ReadiumShared.Link]) {
+        var pending = linksInBook.reversed().map { ($0, 0) }
         var entries: [ReaderContentsEntry] = [], links: [ReadiumShared.Link] = []
         while let (link, depth) = pending.popLast() {
             entries.append(ReaderContentsEntry(id: links.count, title: link.title ?? "章节 \(links.count + 1)", depth: depth))
@@ -946,9 +953,15 @@ final class EPUBSession: NSObject, ObservableObject, EPUBNavigatorDelegate {
         loadingNavigation = true
         defer { loadingNavigation = false }
         do {
+            if contents.isEmpty {
+                let chapters = (try? await publication.tableOfContents().get()) ?? []
+                try Task.checkCancellation()
+                prepareContents(chapters.isEmpty ? publication.readingOrder : chapters)
+            }
             let values = try await publication.positions().get()
             try Task.checkCancellation()
             positions = values; positionCount = values.count
+            if values.isEmpty { locationWarning = "此书未提供阅读位置，可通过目录跳转。" }
             currentPosition = navigator?.currentLocation?.locations.position ?? 1
         } catch is CancellationError {} catch { locationWarning = "阅读位置未能读取，可通过目录跳转。" }
     }
@@ -1095,7 +1108,6 @@ final class EPUBSession: NSObject, ObservableObject, EPUBNavigatorDelegate {
             reader.delegate = self
             self.preferences = preferences
             self.publication = publication
-            prepareContents(publication)
             navigator = reader
         } catch is CancellationError {
             return

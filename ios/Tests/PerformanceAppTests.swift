@@ -59,14 +59,22 @@ final class PerformanceAppTests: XCTestCase {
         defer { window.isHidden = true; previous?.makeKey() }
         await session.open()
         session.view.layoutIfNeeded()
+        func waitForPage(_ page: Int) async throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while session.pageNumber != page && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            XCTAssertEqual(session.pageNumber, page)
+        }
         session.jump(to: 1)
+        try await waitForPage(1)
         XCTAssertEqual(session.pageCount, 3)
         XCTAssertEqual(session.contents.first?.title, "Chapter Three")
         session.jumpToChapter(0)
-        XCTAssertEqual(session.pageNumber, 3)
+        try await waitForPage(3)
         XCTAssertTrue(session.canGoBack)
         session.goBack()
-        XCTAssertEqual(session.pageNumber, 1)
+        try await waitForPage(1)
         session.jump(to: 0)
         session.jump(to: 4)
         XCTAssertEqual(session.pageNumber, 1)

@@ -102,15 +102,7 @@ struct StudioView: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: sideVisible)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: expanded)
             .overlay(alignment: .topTrailing) {
-                if model.isImporting {
-                    HStack(spacing: 12) {
-                        ProgressView().controlSize(.small)
-                        Text(model.importStatus ?? "正在导入资料…").font(.caption).lineLimit(2)
-                        if model.importCanCancel { Button("取消") { model.cancelImport() }.font(.caption) }
-                    }.padding(10).background(StudyTheme.leaf)
-                        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(StudyTheme.rule).allowsHitTesting(false) }
-                        .padding(10).accessibilityIdentifier("studio.import-progress")
-                }
+                StudioImportProgress()
             }
             .overlay(alignment: .bottomTrailing) { loungeCorner }
             .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: lounge.reminder)
@@ -492,7 +484,7 @@ struct InboxView: View {
                         guard !restoringMark else { return }
                         restoringMark = true
                         Task {
-                            if await model.restoreInboxMark(undoMark) { self.undoMark = nil }
+                            if await model.restoreInboxMark(undoMark), self.undoMark == undoMark { self.undoMark = nil }
                             restoringMark = false
                         }
                     }.disabled(restoringMark)
@@ -958,6 +950,22 @@ struct CardDetailView: View {
                 }
             }.font(.subheadline)
             CardReviewHistory(card: card)
+        }
+    }
+}
+
+
+private struct StudioImportProgress: View {
+    @Environment(StudioModel.self) private var model
+    var body: some View {
+        if model.isImporting {
+            HStack(spacing: 12) {
+                ProgressView().controlSize(.small)
+                Text(model.importStatus ?? "正在导入资料…").font(.caption).lineLimit(2)
+                if model.importCanCancel { Button("取消") { model.cancelImport() }.font(.caption) }
+            }.padding(10).background(StudyTheme.leaf)
+                .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(StudyTheme.rule).allowsHitTesting(false) }
+                .padding(10).accessibilityIdentifier("studio.import-progress")
         }
     }
 }
