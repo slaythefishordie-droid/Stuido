@@ -2,6 +2,18 @@
 
 本文件是交付状态、版本变更和真机结果的唯一入口。操作规则见[工作流](workflow.md)，错误与待办见[工程问题](engineering-issues.md)。日期使用北京时间；实现、自动验证、真机验收分别记录。
 
+## 导入 / Inbox 响应与阅读操作 · 2026-12-10 至 12-12（3.7.0 build 12 已打包）
+
+- 沿用 `performance/v3.7-low-power`，基线 `f0ee654`；初版 `9d9ab0c`，修订 `90434d5`，3.7.0（12），用户授权完成后交付 IPA。
+- 导入/异步写入后的整库差异与标记索引准备移出 MainActor；基于 revision 验证后发布，显式按集合 Observation 通知，避免自动 Equatable setter 重复扫描大数组。Inbox 复用日期排序索引，空搜索不再拼接全部摘录文本；撤销归档改为异步并保留入口。文件复制以 utility 优先级执行，最多每 0.5 秒更新进度；取消、第二遍校验、原子发布及重复导入规则保留。没有宣称文件读写本身更快。
+- PDF 读取嵌套目录及原目标坐标、文件页序跳转、当前位置/总页数；EPUB 读取目录（无目录回退阅读顺序）、按 Readium 阅读位置跳转，明确不等于固定印刷页码。两者可返回跳转前位置，历史各最多 16 项。窄窗工具栏可横向滚动。
+- 新建阅读标记可撤回到回收站，最多保留 16 次会话内记录；内容被修改或卡片已引用时拒绝撤回，不回滚用户当前阅读位置。PDF 原有笔迹撤回保留，EPUB 手写区增加撤回/重做。Inbox 撤销的是归档状态，不删除已保存卡片。
+- Linux Release 核心 **52/52 通过**；新增页码边界、标记撤回的引用/冲突/重开、发布差异与排序等价测试。两万 Marks，三轮交替、每项 21 样本：Inbox 筛选排序中位数 **5.577→1.365 ms**；新索引建造 **4.681 ms**、发布准备 **3.299 ms** 单列，属于后台工作而非被消除。证据 `performance/reader-inbox-linux.json`。这是 CPU 投影基准，不是旧 iPad 的触控或能耗测量。
+- 首次原生运行 [48501437231](https://github.com/slaythefishordie-droid/Stuido/actions/runs/48501437231) 因 Readium 目录接口误用在编译期停止。修订后首次打开面板时异步加载目录和位置，复制进度在子视图独立观察，手动 PDF 跳转优先于异步完成的旧位置恢复。详见工程问题。
+- [原生复验 48917678739](https://github.com/slaythefishordie-droid/Stuido/actions/runs/48917678739) 通过。Release `90434d575b8b4b94319e2d2a574a340d69bc73ab` 共 93/93 通过、零跳过，包含 PDF 目录与返回、EPUB 位置与返回、阅读撤回重开及 Inbox 整理归档。已完成 arm64 设备归档和 IPA 验证。
+- [下载 3.7.0（12）压缩包](https://github.com/slaythefishordie-droid/Stuido/actions/runs/48917678739/artifacts/16592971919)，北京时间 2026-12-19 10:31 到期。解压后用 AltStore Classic 重签。下载后复核 ZIP/IPA 完整性、主 App 与两个扩展的版本、设备平台、签名文件和 SHA-256，IPA 为 9,505,059 字节。摘要及完整校验值见 [验证记录](verification/native-ipa-48917678739.json)。未执行 AltStore 安装或真机验证。
+- 真机待验：大文件提供方/iCloud 下载等待、Pencil 撤回、复杂 PDF 目录、不同 EPUB 位置服务、连续快速点击、多窗口、低电量触控和长时能耗。`AssetPrepare` / `LibraryPrepare` / `LibraryPublish` signpost 可分别定位复制校验、后台准备与主线程发布；不写文件名或内容。
+
 ## 筛选热点优化与 IPA 交付 · 2026-11-28（已交付候选）
 
 - 用户本次明确授权优化后构建 IPA；继续 `performance/v3.7-low-power`，基线 `4b17764`，版本 3.7.0 / build 11，未新建分支。
