@@ -335,7 +335,7 @@ private struct LoungeStatsView: View {
 private struct LoungeMusicLibrary: View {
     @EnvironmentObject private var hub: LoungeHub
     @Environment(\.dismiss) private var dismiss
-    @State private var importing = false
+    @StateObject private var filePicker = StudioFilePicker()
     @State private var favorites = false
     @State private var sort = "标题"
     @State private var playlist: UUID?
@@ -410,7 +410,9 @@ private struct LoungeMusicLibrary: View {
                     ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
-                            Button("从文件导入", systemImage: "square.and.arrow.down") { importing = true }
+                            Button("从文件导入", systemImage: "square.and.arrow.down") {
+                                filePicker.open(.audio) { urls in Task { await hub.importTracks(urls) } }
+                            }
                                 .disabled(hub.importing)
                             Button("新建播放列表", systemImage: "plus") { name = ""; newList = true }
                             if let list = selection {
@@ -419,12 +421,7 @@ private struct LoungeMusicLibrary: View {
                         } label: { Label("曲库操作", systemImage: "plus") }
                     }
                 }
-        }.fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: true) { result in
-            Task {
-                do { await hub.importTracks(try result.get()) }
-                catch { hub.message = error.localizedDescription }
-            }
-        }.alert("新建播放列表", isPresented: $newList) {
+        }.filePickerHost(filePicker, prepare: .audio).alert("新建播放列表", isPresented: $newList) {
             TextField("名称", text: $name)
             Button("创建") { hub.makePlaylist(name) }
             Button("取消", role: .cancel) {}
@@ -440,7 +437,7 @@ private struct LoungePromptLibrary: View {
     @EnvironmentObject private var hub: LoungeHub
     @Environment(\.dismiss) private var dismiss
     let kind: LoungePromptKind
-    @State private var importing = false
+    @StateObject private var filePicker = StudioFilePicker()
     @State private var busy = false
     @State private var edit: LoungePrompt?
     @State private var pane = "清单"
@@ -478,20 +475,22 @@ private struct LoungePromptLibrary: View {
                     ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
-                            Button("导入 TXT 或 CSV") { importing = true }.disabled(busy)
+                            Button("导入 TXT 或 CSV") {
+                                let selectedKind = kind
+                                filePicker.open(.prompts) { urls in
+                                    busy = true
+                                    Task {
+                                        defer { busy = false }
+                                        await hub.importPrompts(urls[0], kind: selectedKind)
+                                    }
+                                }
+                            }.disabled(busy)
                             Button("添加一条") { edit = LoungePrompt(kind: kind, title: "", text: "") }
                             Button("随机换一张") { hub.draw(kind) }.disabled(hub.prompts(kind).isEmpty)
                         } label: { Label("清单操作", systemImage: "plus") }
                     }
                 }
-        }.fileImporter(isPresented: $importing, allowedContentTypes: [.plainText, .commaSeparatedText]) { result in
-            busy = true
-            Task {
-                defer { busy = false }
-                do { await hub.importPrompts(try result.get(), kind: kind) }
-                catch { hub.message = error.localizedDescription }
-            }
-        }.sheet(item: $edit) { LoungePromptEditor(prompt: $0).environmentObject(hub) }
+        }.filePickerHost(filePicker).sheet(item: $edit) { LoungePromptEditor(prompt: $0).environmentObject(hub) }
     }
 
     private var entries: [LoungePrompt] {

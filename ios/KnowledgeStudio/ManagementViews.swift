@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct AIInboxView: View {
     @Environment(StudioModel.self) private var model
     @State private var text = ""
-    @State private var importing = false
+    @StateObject private var filePicker = StudioFilePicker()
     @State private var pending: PendingImport?
     @State private var editingJSON = false
     @State private var staging = false
@@ -39,10 +39,7 @@ struct AIInboxView: View {
                     }
                 }.padding(24).frame(maxWidth: 810).frame(maxWidth: .infinity)
             }.studySurface().navigationBarTitleDisplayMode(.inline)
-        }.fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
-            do { receiveFile(try result.get()) }
-            catch { model.message = error.localizedDescription }
-        }.sheet(item: $pending) { ImportReviewView(pending: $0).environment(model) }
+        }.filePickerHost(filePicker).sheet(item: $pending) { ImportReviewView(pending: $0).environment(model) }
     }
 
     private var importDesk: some View {
@@ -50,7 +47,7 @@ struct AIInboxView: View {
             Image(systemName: "tray.and.arrow.down").font(.title).foregroundStyle(StudyTheme.copper)
             StudyHeading(title: "导入卡片包")
             HStack(spacing: 12) {
-                Button("选择 JSON 文件") { importing = true }.buttonStyle(.borderedProminent)
+                Button("选择 JSON 文件") { filePicker.open(.json) { receiveFile($0[0]) } }.buttonStyle(.borderedProminent)
                 Button(editingJSON ? "收起粘贴区" : "粘贴 JSON") { editingJSON.toggle() }.buttonStyle(.bordered)
             }.disabled(staging)
             if staging { ProgressView("正在读取并校验…").font(.caption) }
@@ -238,11 +235,10 @@ struct LibraryView: View {
     @Environment(StudioModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var coverMotion
-    @State private var importing = false
+    @StateObject private var filePicker = StudioFilePicker()
     @State private var search = ""
     @State private var projectTitle = ""
     @State private var selectedProject: UUID?
-    @State private var coverSourceID: UUID?
     @State private var renamingSource: UUID?
     @State private var newSourceTitle = ""
     @AppStorage("libraryCoverLayout") private var coverLayout = true
@@ -296,8 +292,7 @@ struct LibraryView: View {
             }.studySurface().navigationTitle("资料库").searchable(text: $search, prompt: "搜索资料")
                 .toolbar {
                     Button(model.isImporting ? "导入中…" : "导入资料") {
-                        coverSourceID = nil
-                        importing = true
+                        filePicker.open(.library) { urls in Task { await model.importFile(urls[0]) } }
                     }.disabled(
                         model.isImporting)
                     if selectedProject == nil {
@@ -333,22 +328,7 @@ struct LibraryView: View {
                 renamingSource = nil
             }
             Button("取消", role: .cancel) { renamingSource = nil }
-        }.fileImporter(
-            isPresented: $importing,
-            allowedContentTypes: coverSourceID == nil ? [.pdf, UTType(filenameExtension: "epub") ?? .data, .movie] : [.image]
-        ) { result in
-            if let id = coverSourceID {
-                coverSourceID = nil
-                do { saveSourceCover(try StudyCoverImport.read(result.get()), id: id) }
-                catch { model.message = error.localizedDescription }
-                return
-            }
-            Task {
-                do { await model.importFile(try result.get()) } catch {
-                    model.message = error.localizedDescription
-                }
-            }
-        }
+        }.filePickerHost(filePicker, prepare: .library)
     }
     private func saveSourceCover(_ data: Data?, id: UUID) {
         model.change { state in
@@ -367,8 +347,11 @@ struct LibraryView: View {
         }
         Menu("封面") {
             Button(source.coverImage == nil ? "选择自定义图片" : "更换自定义图片") {
-                coverSourceID = source.id
-                importing = true
+                let id = source.id
+                filePicker.open(.image) { urls in
+                    do { saveSourceCover(try StudyCoverImport.read(urls[0]), id: id) }
+                    catch { model.message = error.localizedDescription }
+                }
             }
             if source.coverImage != nil {
                 Button("使用自定义封面") { setCoverMode(.custom, source: source) }
@@ -513,7 +496,7 @@ struct ProjectView: View {
     @State private var managingLinks = false
     @State private var title = ""
     @State private var note = ""
-    @State private var choosingCover = false
+    @StateObject private var filePicker = StudioFilePicker()
     private var project: LibraryProject? { model.projects.first { $0.id == projectID } }
 
     var body: some View {
@@ -534,10 +517,7 @@ struct ProjectView: View {
             .toolbar {
                 Button(managingLinks ? "完成关联" : "管理关联") { managingLinks.toggle() }
             }
-            .fileImporter(isPresented: $choosingCover, allowedContentTypes: [.image]) { result in
-                do { saveBoardCover(try StudyCoverImport.read(result.get())) }
-                catch { model.message = error.localizedDescription }
-            }.onAppear {
+            .filePickerHost(filePicker).onAppear {
                 if let project { title = project.title; note = project.note }
             }
     }
@@ -621,7 +601,12 @@ struct ProjectView: View {
                     }
                 }
             }.contextMenu {
-                Button("更换白板封面") { choosingCover = true }
+                Button("更换白板封面") {
+                    filePicker.open(.image) { urls in
+                        do { saveBoardCover(try StudyCoverImport.read(urls[0])) }
+                        catch { model.message = error.localizedDescription }
+                    }
+                }
                 if project.boardCoverImage != nil { Button("恢复白板预览") { saveBoardCover(nil) } }
             }
             }
@@ -730,7 +715,7 @@ struct DataManagerView: View {
     @State private var decision: Decision?
     @State private var affected: Set<UUID> = []
     @State private var backup: URL?
-    @State private var restoring = false
+    @StateObject private var filePicker = StudioFilePicker()
     @State private var busy = false
     @State private var confirmCleanup = false
     @State private var showCleanup = false
@@ -803,16 +788,7 @@ struct DataManagerView: View {
         .task(id: refreshStorage) { await readStorage() }
         .onDisappear { Task { await sizeWorker.clear() } }
         .onChange(of: model.state) { _, _ in refreshStorage = UUID() }
-        .fileImporter(isPresented: $restoring, allowedContentTypes: [.zip]) { result in
-            busy = true
-            Task {
-                do {
-                    validated = try await BackupService.validate(result.get())
-                    decision = .backup
-                } catch { model.message = error.localizedDescription }
-                busy = false
-            }
-        }
+        .filePickerHost(filePicker)
     }
 
     private var decisionTitle: String {
@@ -900,7 +876,18 @@ struct DataManagerView: View {
                 }
             }.disabled(busy || moving)
             if let backup { ShareLink("导出备份", item: backup) }
-            Button("选择备份并校验") { restoring = true }.disabled(busy || moving)
+            Button("选择备份并校验") {
+                filePicker.open(.backup) { urls in
+                    busy = true
+                    Task {
+                        defer { busy = false }
+                        do {
+                            validated = try await BackupService.validate(urls[0])
+                            decision = .backup
+                        } catch { model.message = error.localizedDescription }
+                    }
+                }
+            }.disabled(busy || moving)
         } label: {
             Label(busy ? "正在准备" : "备份", systemImage: "archivebox")
         }

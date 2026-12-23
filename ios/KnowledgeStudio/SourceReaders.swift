@@ -12,7 +12,7 @@ struct SourceReaderView: View {
     var location: ReadingLocator?
     var closeReader: (@MainActor () -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
-    @State private var attach = false
+    @StateObject private var filePicker = StudioFilePicker()
     @State private var readerID = UUID()
     @Environment(\.studyReaderPresentation) private var readerPresentation
     private var book: Bool { [.pdf, .epub].contains(source.kind) }
@@ -35,21 +35,12 @@ struct SourceReaderView: View {
             .environment(\.studyReaderExit, exit)
             .onAppear { readerPresentation.setActive(readerID, source.id, true, immersive) }
             .onDisappear { readerPresentation.setActive(readerID, source.id, false, immersive) }
-            .fileImporter(isPresented: $attach, allowedContentTypes: [.pdf, .movie, .data]) {
-                attachFile($0, to: source.id)
-            }
+            .filePickerHost(filePicker)
     }
 
     private func leaveReader() {
         if let closeReader { closeReader() }
         else { dismiss() }
-    }
-
-    private func attachFile(_ result: Result<URL, Error>, to sourceID: UUID) {
-        Task {
-            do { await model.importFile(try result.get(), replacing: sourceID) }
-            catch { model.message = error.localizedDescription }
-        }
     }
 
     @ViewBuilder private func readingSurface(_ source: LibrarySource, localFile: URL?, available: Bool) -> some View {
@@ -70,7 +61,11 @@ struct SourceReaderView: View {
                 ContentUnavailableView(
                     "原始资料尚未绑定或不可用", systemImage: "doc.questionmark",
                     description: Text("卡片和出处定位仍保留，请绑定相同的原始文件。"))
-                Button("绑定原始文件") { attach = true }
+                Button("绑定原始文件") {
+                    filePicker.open(.attachment) { urls in
+                        Task { await model.importFile(urls[0], replacing: source.id) }
+                    }
+                }
             }
         }
     }

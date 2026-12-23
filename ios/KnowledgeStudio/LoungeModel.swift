@@ -84,7 +84,7 @@ final class LoungeHub: ObservableObject {
     private var foregroundSince = Date.distantFuture
     private var ticker: Task<Void, Never>?
     private var audioCheckpoint: TimeInterval = 0
-    private var lastSavedLedger: [StudyInterval]
+    private var timeStore: StudyTimeStore
     private var entryLoadFailed = false
     private var ledgerLoadFailed = false
     private var playbackScope: UUID?
@@ -96,12 +96,12 @@ final class LoungeHub: ObservableObject {
     init(root: URL? = nil) {
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("KnowledgeStudio/Lounge", isDirectory: true)
-        let journal = self.root.appendingPathComponent("study-time.json")
+        var store = StudyTimeStore(root: self.root)
         let library = self.root.appendingPathComponent("lounge.json")
-        let restored = try? JSONDecoder().decode([StudyInterval].self, from: Data(contentsOf: journal))
-        lastSavedLedger = restored ?? []
+        let restored = try? store.load()
+        timeStore = store
         ledger = LoungeLedger(records: restored ?? [])
-        ledgerLoadFailed = restored == nil && FileManager.default.fileExists(atPath: journal.path)
+        ledgerLoadFailed = restored == nil
         do {
             if FileManager.default.fileExists(atPath: library.path) {
                 disk = try JSONDecoder().decode(LoungeDisk.self, from: Data(contentsOf: library))
@@ -153,7 +153,7 @@ final class LoungeHub: ObservableObject {
         }
         let foreground = scenes.values.max { $0.order < $1.order }
         ledger.transition(active: foreground != nil, sourceID: foreground?.sourceID, now: now, uptime: uptime)
-        persistLedger()
+        persistLedger(boundary: true)
         if scenes.isEmpty {
             ticker?.cancel()
             ticker = nil
@@ -188,11 +188,10 @@ final class LoungeHub: ObservableObject {
         ledger.snapshot(now: now, uptime: ProcessInfo.processInfo.systemUptime)
     }
 
-    private func persistLedger() {
-        guard !ledgerLoadFailed, ledger.records != lastSavedLedger else { return }
+    private func persistLedger(boundary: Bool = false) {
+        guard !ledgerLoadFailed else { return }
         do {
-            try write(ledger.records, to: "study-time.json")
-            lastSavedLedger = ledger.records
+            try timeStore.save(ledger.records, boundary: boundary)
         } catch { message = "学习时间未能保存：\(error.localizedDescription)" }
     }
 
