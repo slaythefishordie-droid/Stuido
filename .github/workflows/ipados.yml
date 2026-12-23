@@ -55,7 +55,7 @@ jobs:
   build:
     name: Xcode 26.2 · iPadOS
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
-    timeout-minutes: ${{ inputs.package_ipa && 45 || inputs.configuration == 'Release' && 35 || 25 }}
+    timeout-minutes: ${{ inputs.package_ipa && 75 || inputs.configuration == 'Release' && 35 || 25 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       KS_BUILD_CONFIGURATION: ${{ inputs.configuration || 'Debug' }}
