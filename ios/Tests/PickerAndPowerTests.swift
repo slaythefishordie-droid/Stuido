@@ -6,25 +6,36 @@ import XCTest
 
 @MainActor
 final class PickerAndPowerTests: XCTestCase {
-    func testPickerPresentsImmediatelyAndRejectsDuplicateCallbacks() throws {
+    private func waitForPresentation(_ host: StudioFilePicker.Host) async throws {
+        let deadline = ContinuousClock.now + .seconds(15)
+        while host.presentedViewController?.viewIfLoaded?.window == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertNotNil(host.presentedViewController?.viewIfLoaded?.window)
+    }
+
+    func testPickerRequestsPresentationImmediatelyAndRejectsDuplicateCallbacks() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let host = StudioFilePicker.Host()
         window.rootViewController = host
-        window.isHidden = false
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        XCTAssertNotNil(host.view.window)
         defer { host.dismiss(animated: false); window.isHidden = true }
         var selections: [[URL]] = []
         host.open(.audio) { selections.append($0) }
-        let picker = try XCTUnwrap(host.presentedViewController as? UIDocumentPickerViewController)
+        let picker = try XCTUnwrap(host.active)
         XCTAssertTrue(picker.allowsMultipleSelection)
         host.open(.image) { _ in XCTFail("Duplicate tap replaced selection") }
+        try await waitForPresentation(host)
         let urls = ["one.mp3", "two.mp3"].map { URL(fileURLWithPath: $0) }
         host.documentPicker(picker, didPickDocumentsAt: urls)
         host.documentPicker(picker, didPickDocumentsAt: urls)
         XCTAssertEqual(selections, [urls])
     }
 
-    func testPickerFiltersAndCancellation() throws {
+    func testPickerFiltersAndCancellation() async throws {
         XCTAssertEqual(StudioFilePicker.Kind.prompts.types, [.plainText, .commaSeparatedText])
         XCTAssertEqual(StudioFilePicker.Kind.image.types, [.image])
         XCTAssertTrue(StudioFilePicker.Kind.library.types.contains(.pdf))
@@ -32,11 +43,14 @@ final class PickerAndPowerTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         let host = StudioFilePicker.Host()
         window.rootViewController = host
-        window.isHidden = false
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        XCTAssertNotNil(host.view.window)
         defer { host.dismiss(animated: false); window.isHidden = true }
         host.open(.library) { _ in XCTFail("Unexpected selection after cancellation") }
-        let picker = try XCTUnwrap(host.presentedViewController as? UIDocumentPickerViewController)
+        let picker = try XCTUnwrap(host.active)
         XCTAssertFalse(picker.allowsMultipleSelection)
+        try await waitForPresentation(host)
         host.documentPickerWasCancelled(picker)
         host.documentPicker(picker, didPickDocumentsAt: [URL(fileURLWithPath: "unused.pdf")])
     }

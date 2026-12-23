@@ -39,7 +39,7 @@ final class StudioFilePicker: ObservableObject {
         var preferredKind: Kind?
         private var preparation: Task<Void, Never>?
         private var prepared: UIDocumentPickerViewController?
-        private weak var active: UIDocumentPickerViewController?
+        private(set) weak var active: UIDocumentPickerViewController?
         private var receive: (([URL]) -> Void)?
 
         override func viewDidAppear(_ animated: Bool) {
